@@ -11,8 +11,9 @@ use crate::{
 use std::{
     fmt::Debug,
     iter::Peekable,
-    ops::{Add, Range, Sub},
+    ops::{Add, Deref, DerefMut, Range, Sub},
     slice,
+    sync::Arc,
 };
 
 #[allow(non_camel_case_types, unused)]
@@ -783,6 +784,60 @@ impl From<PaintSurface> for Primitive {
 #[expect(missing_docs)]
 pub struct PathId(pub usize);
 
+/// Copy-on-write storage for a path's tessellated vertices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathVertices<T>(Arc<Vec<T>>);
+
+impl<T> Default for PathVertices<T> {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl<T> From<Vec<T>> for PathVertices<T> {
+    fn from(vertices: Vec<T>) -> Self {
+        Self(Arc::new(vertices))
+    }
+}
+
+impl<T> FromIterator<T> for PathVertices<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(vertices: I) -> Self {
+        Self::from(vertices.into_iter().collect::<Vec<_>>())
+    }
+}
+
+impl<T> Deref for PathVertices<T> {
+    type Target = Vec<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T: Clone> DerefMut for PathVertices<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a, T> IntoIterator for &'a PathVertices<T> {
+    type Item = &'a T;
+    type IntoIter = slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a, T: Clone> IntoIterator for &'a mut PathVertices<T> {
+    type Item = &'a mut T;
+    type IntoIter = slice::IterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
 /// A line made up of a series of vertices and control points.
 #[derive(Clone, Debug)]
 #[expect(missing_docs)]
@@ -791,7 +846,7 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
     pub order: DrawOrder,
     pub bounds: Bounds<P>,
     pub content_mask: ContentMask<P>,
-    pub vertices: Vec<PathVertex<P>>,
+    pub vertices: PathVertices<PathVertex<P>>,
     pub color: Background,
     start: Point<P>,
     current: Point<P>,
@@ -804,7 +859,7 @@ impl Path<Pixels> {
         Self {
             id: PathId(0),
             order: DrawOrder::default(),
-            vertices: Vec::new(),
+            vertices: PathVertices::default(),
             start,
             current: start,
             bounds: Bounds {
