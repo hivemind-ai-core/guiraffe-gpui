@@ -1096,7 +1096,7 @@ fn outside<'a, T: Clone>(
 /// What a retained subtree read while it was built: the entities it accessed
 /// and the globals it read, as of a global generation. While none of them has
 /// changed, building the subtree again would build the same thing.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct RenderDependencies {
     pub(crate) entities: Rc<[EntityId]>,
     pub(crate) globals: Rc<[TypeId]>,
@@ -1112,6 +1112,28 @@ pub(crate) struct RenderDependencies {
     pub(crate) updates: u64,
     /// Where in the write generation it was built. See [`Writes`].
     pub(crate) writes: Writes,
+}
+
+thread_local! {
+    /// The empty lists every [`RenderDependencies`] starts with, shared: an
+    /// empty `Rc` slice of its own is an allocation, made for every retained
+    /// subtree every time it is built.
+    static NO_DEPENDENCIES: (Rc<[EntityId]>, Rc<[TypeId]>, Rc<[(StateVersion, u64)]>) =
+        (Rc::from([]), Rc::from([]), Rc::from([]));
+}
+
+impl Default for RenderDependencies {
+    fn default() -> Self {
+        NO_DEPENDENCIES.with(|(entities, globals, states)| RenderDependencies {
+            entities: entities.clone(),
+            globals: globals.clone(),
+            states: states.clone(),
+            offset_reads: Default::default(),
+            generation: 0,
+            updates: 0,
+            writes: Writes::default(),
+        })
+    }
 }
 
 /// A counter that state shared outside of entities — a scroll handle, a list
