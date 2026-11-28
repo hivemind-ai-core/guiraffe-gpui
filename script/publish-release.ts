@@ -10,7 +10,7 @@ interface RegistryVersion { yanked: boolean; checksum: string }
 
 export async function registryVersion(name: string, version: string): Promise<RegistryVersion | null> {
   const response = await fetch(`https://crates.io/api/v1/crates/${name}/${version}`, {
-    headers: { "User-Agent": "gpui-fast-release (https://github.com/longbridge/gpui-fast)" },
+    headers: { "User-Agent": "guiraffe-gpui-release (https://github.com/hivemind-ai-core/guiraffe-gpui)" },
     signal: AbortSignal.timeout(30_000),
   });
   if (response.status === 404) return null;
@@ -43,7 +43,8 @@ export function validate(config: ReleaseConfig, dest = DEST): string {
           requireCondition(!("git" in dep) && !("workspace" in dep) && dep.version, `${crate}: unresolved dependency`);
           if ("path" in dep) {
             requireCondition(seen.has(dep.package), `${crate}: release order is not topological`);
-            requireCondition(dep.version === "^" + pkg.version, `${crate}: inconsistent sibling version`);
+            // guiraffe: versions carry build metadata (0.1.0+fast.0.1.15); requirements cannot.
+            requireCondition(dep.version === "^" + pkg.version.split("+")[0], `${crate}: inconsistent sibling version`);
           }
         }
       }

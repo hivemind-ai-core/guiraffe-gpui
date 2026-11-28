@@ -9,8 +9,11 @@ import { fastName, readConfig, readToml } from "./release-common";
 const config = readConfig();
 
 test("publication validates caret sibling requirements and rejects exact pins", () => {
-  const root = mkdtempSync(resolve(tmpdir(), "gpui-fast-validate-"));
-  const release = { ...config, crates: ["gpui_macros", "gpui_platform"] };
+  const root = mkdtempSync(resolve(tmpdir(), "guiraffe-gpui-validate-"));
+  // guiraffe: gpui_macros is not a sibling here (gpui-fast-macros is used as published), so the
+  // wgpu crate stands in for it. Versions carry the gpui-fast release as build metadata.
+  const release = { ...config, crates: ["gpui_wgpu", "gpui_platform"] };
+  const version = "0.1.6+fast." + config.upstream_version;
   const manifests: Record<string, any> = {};
   try {
     for (const crate of release.crates) {
@@ -21,18 +24,19 @@ test("publication validates caret sibling requirements and rejects exact pins", 
       writeFileSync(resolve(dir, "LICENSE"), "Apache-2.0");
       manifests[crate] = {
         package: { name: fastName(crate), license: "Apache-2.0", description: "Release fixture",
-          version: "0.1.6", edition: "2021", publish: ["crates-io"],
+          version, edition: "2021", publish: ["crates-io"],
           repository: config.repository, homepage: config.homepage },
       };
     }
     manifests.gpui_platform.dependencies = {
-      gpui_macros: dependency("gpui_macros", { path: "unused" }, {}, config, "0.1.6"),
+      gpui_wgpu: dependency("gpui_wgpu", { path: "unused" }, {}, config, "0.1.6"),
     };
     for (const crate of release.crates) {
       writeFileSync(resolve(root, crate, "Cargo.toml"), Bun.TOML.stringify(manifests[crate]));
     }
-    expect(validate(release, root)).toBe("0.1.6");
-    manifests.gpui_platform.dependencies.gpui_macros.version = "=0.1.6";
+    expect(manifests.gpui_platform.dependencies.gpui_wgpu.version).toBe("^0.1.6");
+    expect(validate(release, root)).toBe(version);
+    manifests.gpui_platform.dependencies.gpui_wgpu.version = "=0.1.6";
     writeFileSync(resolve(root, "gpui_platform/Cargo.toml"), Bun.TOML.stringify(manifests.gpui_platform));
     expect(() => validate(release, root)).toThrow("gpui_platform: inconsistent sibling version");
   } finally {
@@ -47,7 +51,7 @@ test("release dependencies retain inherited features and pin support snapshots",
   } };
   const input = { workspace: true, optional: true, features: ["test-support", "screen-capture"] };
   expect(dependency("gpui", input, workspace, config, "0.1.5")).toEqual({
-    package: "gpui-fast", version: "^0.1.5", path: "../gpui", optional: true,
+    package: "guiraffe-gpui", version: "^0.1.5", path: "../gpui", optional: true,
     features: ["test-support", "screen-capture"],
   });
   expect(input.workspace).toBe(true);
@@ -58,6 +62,19 @@ test("release dependencies retain inherited features and pin support snapshots",
   expect(dependency("util", { workspace: true }, workspace, config, "0.1.5")).toEqual({
     package: "gpui-pre-util", version: "=" + config.snapshot_version,
   });
+});
+
+test("packages are named guiraffe-gpui*, and the macro crate is gpui-fast's, pinned", () => {
+  expect(fastName("gpui")).toBe("guiraffe-gpui");
+  expect(fastName("gpui_linux")).toBe("guiraffe-gpui-linux");
+  expect(fastName("gpui_platform")).toBe("guiraffe-gpui-platform");
+  expect(config.crates).not.toContain("gpui_macros");
+  // Whatever version is being released, the macros stay at the gpui-fast release underneath.
+  for (const version of ["0.1.0", "0.2.0"]) {
+    expect(dependency("gpui_macros", { path: "unused", features: ["inspector"] }, {}, config, version)).toEqual({
+      package: "gpui-fast-macros", version: "=" + config.upstream_version, features: ["inspector"],
+    });
+  }
 });
 
 test("release dependencies relax upstream's exact registry pins", () => {
@@ -90,8 +107,8 @@ test("gpui_wgpu is adapted to the registry wgpu, and unknown queue setup is refu
     .toThrow("queue configuration changed");
 });
 
-test("Cargo can update only gpui-fast while its platform remains locked", () => {
-  const root = mkdtempSync(resolve(tmpdir(), "gpui-fast-update-"));
+test("Cargo can update only guiraffe-gpui while its platform and the macros remain locked", () => {
+  const root = mkdtempSync(resolve(tmpdir(), "guiraffe-gpui-update-"));
   const patches: Record<string, unknown> = {};
   // Model published manifests: Cargo strips sibling paths from registry packages.
   const publishedDependency = (key: string, version: string) => {
@@ -111,8 +128,8 @@ test("Cargo can update only gpui-fast while its platform remains locked", () => 
   const writeConsumer = () => {
     writeFileSync(resolve(root, "Cargo.toml"), Bun.TOML.stringify({
       package: { name: "consumer", version: "0.0.0", edition: "2021" },
-      dependencies: { gpui: { package: "gpui-fast", version: "0.1.5" },
-        platform: { package: "gpui-fast-platform", version: "0.1.5" } },
+      dependencies: { gpui: { package: "guiraffe-gpui", version: "0.1.5" },
+        platform: { package: "guiraffe-gpui-platform", version: "0.1.5" } },
       patch: { "crates-io": patches },
     }));
   };
@@ -127,21 +144,21 @@ test("Cargo can update only gpui-fast while its platform remains locked", () => 
   try {
     mkdirSync(resolve(root, "src"));
     writeFileSync(resolve(root, "src/lib.rs"), "pub fn value() -> gpui::Value { platform::value() }");
-    writePackage("gpui-fast-macros", "0.1.5");
-    writePackage("gpui-fast", "0.1.5", { macros: publishedDependency("gpui_macros", "0.1.5") }, "pub struct Value;");
-    writePackage("gpui-fast-platform", "0.1.5", { gpui: publishedDependency("gpui", "0.1.5") },
+    // The macro crate is gpui-fast's, pinned to the release underneath whatever we release.
+    writePackage("gpui-fast-macros", config.upstream_version);
+    writePackage("guiraffe-gpui", "0.1.5", { macros: publishedDependency("gpui_macros", "0.1.5") }, "pub struct Value;");
+    writePackage("guiraffe-gpui-platform", "0.1.5", { gpui: publishedDependency("gpui", "0.1.5") },
       "pub fn value() -> gpui::Value { gpui::Value }");
     writeConsumer();
     cargo("generate-lockfile");
-    expect(versions("gpui-fast")).toEqual(["0.1.5"]);
+    expect(versions("guiraffe-gpui")).toEqual(["0.1.5"]);
 
-    writePackage("gpui-fast-macros", "0.1.6");
-    writePackage("gpui-fast", "0.1.6", { macros: publishedDependency("gpui_macros", "0.1.6") }, "pub struct Value;");
+    writePackage("guiraffe-gpui", "0.1.6", { macros: publishedDependency("gpui_macros", "0.1.6") }, "pub struct Value;");
     writeConsumer();
-    cargo("update", "-p", "gpui-fast");
-    expect(versions("gpui-fast")).toEqual(["0.1.6"]);
-    expect(versions("gpui-fast-macros")).toEqual(["0.1.6"]);
-    expect(versions("gpui-fast-platform")).toEqual(["0.1.5"]);
+    cargo("update", "-p", "guiraffe-gpui");
+    expect(versions("guiraffe-gpui")).toEqual(["0.1.6"]);
+    expect(versions("gpui-fast-macros")).toEqual([config.upstream_version]);
+    expect(versions("guiraffe-gpui-platform")).toEqual(["0.1.5"]);
     cargo("check", "--locked");
   } finally {
     rmSync(root, { recursive: true, force: true });
