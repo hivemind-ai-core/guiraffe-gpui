@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["gpui", "gpui_apple", "gpui_wgpu", "gpui_macos", "gpui_linux", "gpui_windows", "gpui_web", "gpui_platform"]
+
+# guiraffe-taffy is not on crates.io yet. Remove this table once it is published.
+[patch.crates-io]
+guiraffe-taffy = { git = "https://github.com/hivemind-ai-core/guiraffe-taffy", tag = "guiraffe-taffy-0.1.0" }
