@@ -3143,6 +3143,12 @@ impl Window {
         self.test_frame_observer = Some(Box::new(observe));
     }
 
+    /// Returns the path count in the most recently rendered scene.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_path_count(&self) -> usize {
+        self.rendered_frame.scene.paths.len()
+    }
+
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
     /// painted output without rasterizing the frame. Quad bounds are in scaled pixels and are
     /// not clipped; each quad carries the content mask it will be clipped to when drawn. Quads
