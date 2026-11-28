@@ -149,8 +149,14 @@ impl Arena {
 
     fn force_clear(&mut self) {
         self.valid.set(false);
-        self.valid = Rc::new(Cell::new(true));
         self.elements.clear();
+        // A surviving ArenaBox must keep the invalid token. When all boxes
+        // have been dropped, the sole owner can reuse it for the next frame.
+        if let Some(valid) = Rc::get_mut(&mut self.valid) {
+            valid.set(true);
+        } else {
+            self.valid = Rc::new(Cell::new(true));
+        }
         for chunk_index in 0..=self.current_chunk_index {
             self.chunks[chunk_index].reset();
         }
