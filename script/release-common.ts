@@ -11,6 +11,7 @@ export interface ReleaseConfig {
   homepage: string;
   windows_capture_version: string;
   wgpu_version: string;
+  upstream_version: string;
   crates: string[];
 }
 
@@ -40,5 +41,7 @@ export function run(args: string[], capture = false): string {
 }
 
 export function fastName(name: string): string {
-  return name === "gpui" ? "gpui-fast" : name.replace(/^gpui_/, "gpui-fast-").replaceAll("_", "-");
+  // guiraffe: our package names. gpui_macros is not released from here; see
+  // upstream_version in release.toml.
+  return name === "gpui" ? "guiraffe-gpui" : name.replace(/^gpui_/, "guiraffe-gpui-").replaceAll("_", "-");
 }

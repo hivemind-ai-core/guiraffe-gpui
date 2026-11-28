@@ -1,7 +1,11 @@
 # Metadata applied only to target/release-workspace, never upstream manifests.
 snapshot_version = "0.3.12"
-repository = "https://github.com/longbridge/gpui-fast"
-homepage = "https://github.com/longbridge/gpui-fast"
+repository = "https://github.com/hivemind-ai-core/guiraffe-gpui"
+homepage = "https://github.com/hivemind-ai-core/guiraffe-gpui"
+# guiraffe: the gpui-fast release this fork is based on. It becomes the build
+# metadata of our versions (0.1.0+fast.0.1.15) and pins gpui-fast-macros,
+# which is used as published.
+upstream_version = "0.1.15"
 # zed-scap's Windows backend requires the five-argument capture settings API.
 windows_capture_version = "=1.4.2"
 # Upstream pins a wgpu git revision for its unreleased Vulkan surface-drop fix
@@ -12,7 +16,6 @@ wgpu_version = "=30.0.1"
 
 # Dependencies come before their consumers.
 crates = [
-    "gpui_macros",
     "gpui",
     "gpui_apple",
     "gpui_wgpu",
