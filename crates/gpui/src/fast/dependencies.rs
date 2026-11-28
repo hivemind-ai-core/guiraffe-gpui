@@ -630,6 +630,9 @@ pub(crate) struct EntityAccessLog {
     /// (and while it drew), for a patched frame to find the subtrees that
     /// read them without walking all of them. See [`crate::fast::patch`].
     pub(crate) patch_log: PatchLog,
+    /// The most `access_log` held since the last frame was drawn in full,
+    /// for [`crate::fast::high_water`] to trim it by.
+    frame_peak: usize,
 }
 
 /// The entities changed, updated or written, in order and with repeats, up
@@ -682,6 +685,18 @@ impl PatchLog {
 }
 
 impl EntityAccessLog {
+    /// The most the log held since this was last asked, and what it can hold.
+    pub(crate) fn take_frame_use(&mut self) -> (usize, usize) {
+        let peak = std::mem::take(&mut self.frame_peak);
+        (peak, self.access_log.borrow().capacity())
+    }
+
+    /// Gives back what the log holds room for beyond `capacity`. See
+    /// [`crate::fast::high_water`].
+    pub(crate) fn trim_access_log(&mut self, capacity: usize) {
+        self.access_log.borrow_mut().shrink_to(capacity);
+    }
+
     pub(crate) fn update_generation(&self) -> u64 {
         self.update_generation
     }
@@ -785,12 +800,15 @@ impl EntityMap {
         let EntityAccessLog {
             access_log,
             recordings,
+            frame_peak,
             ..
         } = &mut self.access_log;
         let open = recordings.get() - 1;
         recordings.set(open);
         if open == 0 {
-            access_log.borrow_mut().clear();
+            let mut log = access_log.borrow_mut();
+            *frame_peak = (*frame_peak).max(log.len());
+            log.clear();
         }
         self.mark_access_boundary();
     }
