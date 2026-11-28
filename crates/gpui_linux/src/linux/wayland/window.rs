@@ -728,7 +728,7 @@ impl PresentationState {
 
 #[cfg(test)]
 mod presentation_state_tests {
-    use super::PresentationState;
+    use super::{FrameLoop, PresentationState};
 
     #[test]
     fn failure_tracks_whether_the_surface_has_presented() {
@@ -757,6 +757,34 @@ mod presentation_state_tests {
         assert!(PresentationState::RetryBeforeFirstPresent.requires_presentation());
         assert!(PresentationState::RetryAfterPresent.requires_presentation());
     }
+
+    #[test]
+    fn callback_only_ticks_follow_the_compositor_after_a_successful_present() {
+        assert_eq!(
+            FrameLoop::RescheduleRequested.after_tick(PresentationState::Presented, false),
+            FrameLoop::AwaitingCallback,
+        );
+        assert_eq!(
+            FrameLoop::RescheduleRequested.after_tick(PresentationState::Unpresented, false),
+            FrameLoop::RetryScheduled,
+        );
+        assert_eq!(
+            FrameLoop::Ticking.after_tick(PresentationState::Presented, false),
+            FrameLoop::Parked,
+        );
+    }
+
+    #[test]
+    fn presentation_failures_preserve_the_bootstrap_retry() {
+        assert_eq!(
+            FrameLoop::PresentationFailed.after_tick(PresentationState::RetryBeforeFirstPresent, true),
+            FrameLoop::RetryScheduled,
+        );
+        assert_eq!(
+            FrameLoop::PresentationFailed.after_tick(PresentationState::RetryAfterPresent, true),
+            FrameLoop::AwaitingCallback,
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -769,6 +797,22 @@ enum FrameLoop {
     Scheduled,
     RetryScheduled,
     Parked,
+}
+
+impl FrameLoop {
+    fn after_tick(self, presentation: PresentationState, redraw_requested: bool) -> Self {
+        let has_demand = self == Self::RescheduleRequested || redraw_requested;
+        if (has_demand && presentation == PresentationState::Presented)
+            || (self == Self::PresentationFailed
+                && presentation == PresentationState::RetryAfterPresent)
+        {
+            Self::AwaitingCallback
+        } else if has_demand || presentation.requires_presentation() {
+            Self::RetryScheduled
+        } else {
+            Self::Parked
+        }
+    }
 }
 
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
@@ -988,40 +1032,27 @@ impl WaylandWindowStatePtr {
             return;
         }
 
-        if state.presentation.requires_presentation() {
-            // Before the first present, or when throttling skipped draw, a
-            // callback may never arrive. Otherwise let the compositor pace
-            // retries so an occluded window does not keep polling.
-            if frame_loop == FrameLoop::PresentationFailed
-                && state.presentation == PresentationState::RetryAfterPresent
-            {
+        let next = frame_loop.after_tick(state.presentation, state.redraw_requested);
+        self.frame_loop.set(next);
+        match next {
+            FrameLoop::AwaitingCallback => {
+                // A mapped surface can request a compositor tick in a commit
+                // that leaves the current buffer in place.
                 if state.pending_frame_callback.is_none() {
                     let callback = state.surface.frame(&state.globals.qh, state.surface.id());
                     state.pending_frame_callback = Some(callback);
                 }
                 state.surface.commit();
-                self.frame_loop.set(FrameLoop::AwaitingCallback);
-                return;
             }
-
-            self.frame_loop.set(FrameLoop::RetryScheduled);
-            let surface_id = state.surface.id();
-            let client = state.client.clone();
-            drop(state);
-            client.schedule_frame_retry(&surface_id);
-            return;
+            FrameLoop::RetryScheduled => {
+                // Before the first present a compositor tick may never arrive.
+                let surface_id = state.surface.id();
+                let client = state.client.clone();
+                drop(state);
+                client.schedule_frame_retry(&surface_id);
+            }
+            _ => {}
         }
-
-        if frame_loop == FrameLoop::RescheduleRequested || state.redraw_requested {
-            self.frame_loop.set(FrameLoop::RetryScheduled);
-            let surface_id = state.surface.id();
-            let client = state.client.clone();
-            drop(state);
-            client.schedule_frame_retry(&surface_id);
-            return;
-        }
-
-        self.frame_loop.set(FrameLoop::Parked);
     }
 
     pub fn frame_callback_fired(&self, signal_at: Option<Instant>) {
@@ -2072,6 +2103,11 @@ impl PlatformWindow for WaylandWindow {
         if state.pending_frame_callback.is_none() {
             let callback = state.surface.frame(&state.globals.qh, state.surface.id());
             state.pending_frame_callback = Some(callback);
+            if let Some(presentation) = &state.globals.presentation_trace {
+                // Request feedback for the buffer renderer.draw commits.
+                // WAYLAND_DEBUG logs the compositor's presentation timestamp.
+                presentation.feedback(&state.surface, &state.globals.qh, ());
+            }
         }
         if renderer.draw(scene) {
             state.presentation = PresentationState::Presented;
