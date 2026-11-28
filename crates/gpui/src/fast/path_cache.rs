@@ -371,7 +371,8 @@ mod tests {
                 content_mask: Default::default(),
             };
             vertices
-        ];
+        ]
+        .into();
         (vec![id], Rc::new(path))
     }
 
